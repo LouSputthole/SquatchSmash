@@ -146,7 +146,7 @@ const port = Number(process.env.DG_PORT) || await freePort();
  * to "said nothing" before the script typed, the second lost the Last Word.
  * The real clocks are the server suite's to prove. */
 const CLUE_MS = 300000;
-const SLOW_TIMINGS = process.env.DG_TIMINGS || JSON.stringify({ CLUE: CLUE_MS, LAST_WORD: 300000, PAYBACK: 300000, RESOLVE: 300000 });
+const SLOW_TIMINGS = process.env.DG_TIMINGS || JSON.stringify({ CLUE: CLUE_MS, DISCUSS: 300000, LAST_WORD: 300000, PAYBACK: 300000, RESOLVE: 300000 });
 const serverLog = [];
 const server = spawn(process.execPath, ['src/server.js'], {
   cwd: SERVER_DIR,
