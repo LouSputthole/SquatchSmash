@@ -248,14 +248,14 @@ export function createLobby({ root, seatCount = 8, intents = {}, mediaPanel = nu
       el('b', { text: p.name }),
       el('span', { text: ` ${characterById(p.character).name}${p.isHost ? ' · host' : ''}${p.connected === false ? ' · stepped out' : ''}` }),
     ])));
-    const connected = (state.players ?? []).filter((p) => p.connected !== false).length;
+    const here = (state.players ?? []).filter((p) => p.connected !== false).length; // not `connected`: that is the socket option above
     const min = state.settings?.minPlayers ?? 3;
     const host = Boolean(me && (state.hostId === me || mine?.isHost));
     startBtn.classList.toggle('hidden', !host);
-    startBtn.disabled = busy || connected < min;
+    startBtn.disabled = busy || here < min;
     startHint.textContent = host
-      ? (connected < min ? `Deal opens at ${min} players. ${connected} here.` : `${connected} at the table. Deal when you are ready.`)
-      : `Waiting on the host to deal. ${connected} at the table.`;
+      ? (here < min ? `Deal opens at ${min} players. ${here} here.` : `${here} at the table. Deal when you are ready.`)
+      : `Waiting on the host to deal. ${here} at the table.`;
   }
 
   render(null);
