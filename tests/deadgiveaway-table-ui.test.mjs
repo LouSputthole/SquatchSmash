@@ -61,6 +61,8 @@ test('phase -> HUD text', () => {
   assert.equal(hudModel(clues).isHost, true);
   assert.equal(hudModel(snapshot('LOBBY')).round, null);
   assert.match(turnText(snapshot('VOTE')), /0 of 4 have voted/);
+  assert.match(turnText(snapshot('LOBBY')), /Deal when you are ready/, 'the host is not told to wait on himself');
+  assert.match(turnText(snapshot('LOBBY', { me: 'c' })), /Waiting on the host/);
 });
 
 test('your role card: the Rat in red words, the Family otherwise, a mid-match joiner sits out', () => {

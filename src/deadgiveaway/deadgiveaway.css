@@ -67,6 +67,11 @@ button, input, select { font: inherit; color: inherit; }
 .dg-btn.host { border-color: var(--dg-felt); background: rgba(24, 52, 34, 0.9); }
 .dg-btn.on { border-color: var(--dg-gold); color: var(--dg-gold); }
 .dg-btn.quiet { background: transparent; border-color: rgba(217, 184, 102, .22); color: var(--dg-dim); font-weight: 400; }
+/* "Call the match off" sat at full size beside the one thing the host is
+ * meant to press in every phase (Write on my card, Call the vote, Deal
+ * again). It still takes two clicks; it no longer looks like a choice. */
+.dg-btn[data-dg="abort"]:not(.armed) { padding: 4px 9px; font-size: 11px; border-color: transparent; opacity: .6; }
+.dg-btn[data-dg="abort"]:not(.armed):hover { opacity: 1; border-color: rgba(217, 184, 102, .22); }
 
 /* ---------------- HUD ---------------- */
 .dg-hud {
@@ -107,12 +112,28 @@ button, input, select { font: inherit; color: inherit; }
 .dg-legend-row { display: flex; align-items: center; gap: 7px; white-space: nowrap; }
 .dg-legend kbd { display: inline-grid; place-items: center; min-width: 20px; height: 18px; padding: 0 4px; border-radius: 4px; background: rgba(217, 184, 102, .18); border: 1px solid var(--dg-line); color: var(--dg-ink); font: 700 11px "Trebuchet MS", sans-serif; }
 #dg-ui:not(.in-room) .dg-hud, #dg-ui:not(.in-room) .dg-legend { display: none; }
+/* Refinement pass, 1280x720 screenshots: an empty CLUES panel peeked from
+ * behind the lobby card on first paint, and once seated the key legend and
+ * the chat hint showed through the translucent card under the Deal button
+ * and the "Sit down as" heading, so the card read as overlapping itself. */
+#dg-ui:not(.in-room) .dg-clues { display: none; }
+/* The reveal goes head by head in the room, and from seat 0 the Rat's stamp
+ * over the left-hand neighbour landed squarely behind the CLUES panel while
+ * a FAMILY tag sat behind the board (tour screenshots, 1280x720). Both
+ * panels stand down for those seconds and come back for the Last Word. */
+#dg-ui.in-reveal .dg-clues, #dg-ui.in-reveal .dg-board:not(.center) { display: none; }
+#dg-ui:has(#dg-lobby:not(.hidden)) .dg-legend, #dg-ui:has(#dg-lobby:not(.hidden)) .dg-chat { display: none; }
 
 /* ---------------- clues ---------------- */
 .dg-clues {
   position: fixed; left: 16px; top: 96px;
   width: min(270px, 30vw); max-height: calc(100vh - 330px); overflow: auto;
   padding: 12px 14px;
+  /* The role tags stay over the heads through Payback and Settled, and the
+   * left-hand neighbour's "FAMILY" showed through the 0.62 panel right
+   * behind the third and fourth clue (tour screenshots). The list has to
+   * read: this one panel is nearly solid. */
+  background: rgba(14, 9, 6, 0.88);
 }
 .dg-clue-list { margin: 0; padding: 0 0 0 20px; display: grid; gap: 6px; }
 .dg-clue-list li { color: var(--dg-dim); font-size: 13px; }
@@ -351,7 +372,7 @@ button, input, select { font: inherit; color: inherit; }
 .dg-slider input { width: 100%; accent-color: var(--dg-brass); }
 
 /* ---------------- pause additions ---------------- */
-.dg-pause-section { margin: 0 0 22px; }
+.dg-pause-section { margin: 18px 0 22px; } /* the heading sat 7 px under RESUME / LEAVE THE TABLE */
 .dg-pause-section .dg-media { margin-bottom: 16px; }
 .dg-volume { display: grid; grid-template-columns: 140px 1fr; align-items: center; gap: 10px; margin-bottom: 4px; }
 

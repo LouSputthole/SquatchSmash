@@ -304,7 +304,8 @@ export function turnText(state) {
     case 'LOBBY': {
       const connected = playersOf(state).filter((p) => p.connected !== false).length;
       const min = state?.settings?.minPlayers ?? 3;
-      return connected >= min ? 'Waiting on the host to deal.' : `Waiting for players: ${connected} of ${min} at the table.`;
+      if (connected < min) return `Waiting for players: ${connected} of ${min} at the table.`;
+      return isHost(state) ? 'Everybody is here. Deal when you are ready.' : 'Waiting on the host to deal.';
     }
     case 'DEAL':
       return 'Cards are going round. Somebody here is the Rat.';
@@ -942,6 +943,7 @@ export function createTableUi({ root, faceFor = () => null, legend = [], intents
     const inRoom = Boolean(state.code);
     root.classList.toggle('in-room', inRoom);
     root.classList.toggle('in-lobby', state.phase === 'LOBBY');
+    root.classList.toggle('in-reveal', state.phase === 'ROLE_REVEAL');
     renderHud(state);
     renderBoard(state);
     renderClues(state);
