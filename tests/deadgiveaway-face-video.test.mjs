@@ -13,7 +13,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { ensureDomShim } from '../tools/three-shim.mjs';
 import {
-  faceCropFor, attachFaceVideo, findPhotoSkull, FACE_ASPECT, FACE_MATERIAL_INDEX, PHOTO_SKULL_NAME,
+  faceCropFor, clampFraming, attachFaceVideo, findPhotoSkull, FACE_ASPECT, FACE_MATERIAL_INDEX, PHOTO_SKULL_NAME,
 } from '../src/core/online/face-video.js';
 
 ensureDomShim();
@@ -247,4 +247,11 @@ test('a real makePerson photo head has the skull and round-trips; a procedural o
   const procedural = makePerson({});
   assert.equal(findPhotoSkull(procedural), null);
   assert.equal(attachFaceVideo(procedural, { id: 'cam' }).attached, false);
+});
+
+test('framing from another player is clamped to the crop\'s own ranges', () => {
+  assert.deepEqual(clampFraming({ zoom: 1.4, x: -0.3, y: 0.2 }), { zoom: 1.4, x: -0.3, y: 0.2 });
+  assert.deepEqual(clampFraming({ zoom: 99, x: -7, y: 7 }), { zoom: 4, x: -1, y: 1 });
+  assert.deepEqual(clampFraming({ zoom: 'big', x: NaN, y: null }), { zoom: 1, x: 0, y: 0 });
+  assert.deepEqual(clampFraming(null), { zoom: 1, x: 0, y: 0 });
 });

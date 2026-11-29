@@ -50,6 +50,15 @@ const ASSUMED_VIDEO_ASPECT = 4 / 3;
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const finite = (v, fallback) => (typeof v === 'number' && Number.isFinite(v) ? v : fallback);
 
+/** Pure: {zoom, x, y} from anywhere (another player's signal) held to the ranges faceCropFor uses. */
+export function clampFraming(f) {
+  return {
+    zoom: clamp(finite(f?.zoom, 1), ZOOM_MIN, ZOOM_MAX),
+    x: clamp(finite(f?.x, 0), -1, 1),
+    y: clamp(finite(f?.y, 0), -1, 1),
+  };
+}
+
 /**
  * Pure: texture offset/repeat that cover-fit a video of aspect `aspect`
  * (width / height) onto a target of aspect `faceAspect`, then zoom and shift.

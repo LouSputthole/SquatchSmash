@@ -86,7 +86,7 @@ Fire-and-forget (no ack), rate limited server-side:
 | `media:state` | `{mic:boolean, cam:boolean}` (both required) | stored on player, state broadcast if changed | 5/s |
 | `media:speaking` | `{speaking:boolean}` | `media:speaking {playerId, speaking}` to room minus sender | 10/s |
 | `rtc:hello` | `{}` | `rtc:hello {playerId, joinSeq}` to room minus sender | 1/s |
-| `rtc:signal` | `{to: playerId, data}` `data` is an opaque object (`{type:'offer'|'answer'|'ice', sdp?, candidate?}`) ≤ 64 KB | `rtc:signal {from: playerId, data}` to that player's current socket only | 60/s |
+| `rtc:signal` | `{to: playerId, data}` `data` is an opaque object (`{type:'offer'|'answer'|'ice'|'framing', sdp?, candidate?}`; `framing` carries `{zoom, x, y}`, how the sender's webcam sits on his own head) ≤ 64 KB | `rtc:signal {from: playerId, data}` to that player's current socket only | 60/s |
 
 With ack:
 
@@ -121,6 +121,7 @@ Server → client:
   startSeat: 0,                  // seat that gives the first clue this round
   turnSeat: null,                // CLUES only: whose turn
   phaseEndsAt: null,             // epoch ms for server-timed phases, else null
+  now: 1700000000000,            // the server's clock when this snapshot was sent; count phaseEndsAt down against it, not the browser's
   settings: { lives: 3, maxPlayers: 8, minPlayers: 3, clueMaxLen: 50 },
   players: [{
     id: 'p_…', name: 'Lou', character: 'lou', seat: 0, joinSeq: 3,

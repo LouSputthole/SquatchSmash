@@ -33,15 +33,15 @@ import { Npc } from '../bing/cast.js';
 import { BADA_BING_BARTENDER } from '../core/wardrobe.js';
 import { connectDeadGiveaway } from '../core/online/dg-client.js';
 import { createTableMedia } from '../core/online/table-media.js';
-import { attachFaceVideo } from '../core/online/face-video.js';
+import { attachFaceVideo, clampFraming } from '../core/online/face-video.js';
 import { buildBackroom, SEAT_COUNT } from './world.js';
 import { ROSTER, characterById } from './characters.js';
 import { createSeatRig } from './seats.js';
 import { createActions, ACTIONS, ACTION_CUES } from './actions.js';
 import { createLobby } from './lobby.js';
-import { createMediaPanel } from './media-panel.js';
+import { createMediaPanel, DEFAULT_MEDIA_PREFS } from './media-panel.js';
 import {
-  createTableUi, boardModel, clueList, legendModel, myAction, turnText, phaseLabel, revealedIds,
+  createTableUi, boardModel, clueList, legendModel, myAction, turnText, phaseLabel, revealedIds, revealSchedule,
 } from './table-ui.js';
 
 const stage = (text) => { try { window.__squatchStage?.(text); } catch { /* cosmetic */ } };
@@ -209,6 +209,16 @@ function isTypingTarget(target) {
   return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || Boolean(target?.isContentEditable);
 }
 
+/** A text box or picker, where Tab belongs to the field (not range sliders or buttons). */
+function isTextEntry(target) {
+  const tag = target?.tagName;
+  if (tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) return true;
+  return tag === 'INPUT' && !['range', 'checkbox', 'radio', 'button', 'submit', 'reset', 'file', 'color'].includes(target.type);
+}
+
+/** The server's clock: phaseEndsAt is the server's epoch, not this browser's. */
+function serverNow() { return Date.now() + (client?.clockOffset ?? 0); }
+
 /** Ray from the crosshair when locked, from the cursor otherwise. */
 function rayFrom(event) {
   camera.updateMatrixWorld();
@@ -265,7 +275,10 @@ canvas.addEventListener('mousemove', (event) => { lastMouse = event; });
 
 const faceHandles = new Map();   // playerId -> face-video handle
 const streams = new Map();       // playerId -> { audio, video }
-const mediaPrefs = { framing: null };
+/* How each player framed HIS OWN face (his sliders, sent over rtc:signal).
+ * Default framing until his arrives; your own sliders only move your preview
+ * here and your face on everybody else's screen. */
+const remoteFraming = new Map();  // playerId -> {zoom, x, y}
 
 const seats = createSeatRig(scene, {
   world,
@@ -315,6 +328,7 @@ const ERROR_TEXT = {
   not_rat: 'Only the Rat does that.',
   rate_limited: 'Slow down.',
   timeout: 'The table did not answer. Check the connection.',
+  offline: 'Not connected to the table yet. Try again in a moment.',
   closed: 'Not connected.',
   invalid: 'The table did not accept that.',
 };
@@ -365,8 +379,11 @@ function connect() {
     if (code === 'rate_limited' || code === 'bad_target') return;
     ui.toast(ERROR_TEXT[code] ?? message ?? 'The table refused that.', 'bad');
   });
-  client.on('disconnect', () => { if (current) ui.toast('Lost the table. Reconnecting…', 'bad'); });
+  /* Open and Join wait for the socket (lobby `connected`). */
+  client.on('connect', () => lobby.render());
+  client.on('disconnect', () => { lobby.render(); if (current) ui.toast('Lost the table. Reconnecting…', 'bad'); });
   client.on('reconnect', ({ rejoined } = {}) => { if (rejoined) ui.toast('Back at the table.'); });
+  lobby.render();   // "Finding the table…" until the first connect
 
   client.resume()
     .then((state) => { if (state) onJoined(); })
@@ -382,12 +399,19 @@ function onJoined() {
         selfId: client.me.playerId,
         onStream: (playerId, s) => { streams.set(playerId, s); refreshFace(playerId); applyVolume(playerId); },
         onSpeaking: (playerId, on) => setSpeaking(playerId, on),
+        onFraming: (playerId, f) => {
+          const framing = clampFraming(f);
+          remoteFraming.set(playerId, framing);
+          faceHandles.get(playerId)?.setFraming(framing);
+        },
       });
     } catch (error) {
       console.warn('[DeadGiveaway] media engine unavailable:', error);
       media = null;
     }
     mediaPanel.refresh();
+    /* The engine joins the mesh listen-only on its own; start() adds the mic
+     * and camera for a player who turned them on last time. */
     if (mediaPanel.prefs.enabled && media) mediaPanel.start();
   }
   if (client.state?.code) {
@@ -424,7 +448,7 @@ function refreshFace(playerId) {
   if (seats.ensureFaceSurface(playerId)) return;   // rebuilt; onRebuild comes back here
   const head = seats.headOf(playerId);
   if (!head) return;
-  const next = attachFaceVideo(head.person, video, { ...(mediaPrefs.framing ?? mediaPanel.prefs.framing) });
+  const next = attachFaceVideo(head.person, video, { ...(remoteFraming.get(playerId) ?? DEFAULT_MEDIA_PREFS.framing) });
   if (next.attached) faceHandles.set(playerId, next);
 }
 
@@ -524,7 +548,7 @@ function phaseSounds(prev, state, clueCount) {
 let tickSecond = null;
 function updateClock() {
   if (current?.phase !== 'CLUES' || !Number.isFinite(current.phaseEndsAt)) { tickSecond = null; return; }
-  const s = Math.ceil((current.phaseEndsAt - Date.now()) / 1000);
+  const s = Math.ceil((current.phaseEndsAt - serverNow()) / 1000);
   if (s === tickSecond) return;
   tickSecond = s;
   if (s >= 1 && s <= 5) cue('clock.tick', { volume: myAction(current) === 'clue' ? 0.55 : 0.18 });
@@ -536,21 +560,36 @@ function updateClock() {
 let revealKey = '';
 let revealStart = 0;
 const revealShown = new Set();
+/* Runs every frame, but only WORKS while the cards are still going up or the
+ * phase/round just changed: `revealStep` is the phase the work was last done
+ * for, `revealSettled` that nothing is left to turn over in it. */
+let revealStep = '';
+let revealSettled = false;
 function updateReveal() {
   const st = current;
   const roles = st?.result?.roles;
   if (!st || !roles || st.phase === 'LOBBY' || st.phase === 'DEAL') {
+    if (revealStep === 'none') return;
+    revealStep = 'none';
     if (revealShown.size) { revealShown.clear(); seats.clearTags(); seats.clearMarks('rat'); }
     ui.setRevealed(null);   // so the next reveal opens face down, not on last round's list
     return;
   }
   const key = `${st.code}|${st.round}`;
+  const step = `${key}|${st.phase}`;
+  if (step === revealStep && revealSettled) return;
   if (key !== revealKey) {
     revealKey = key;
     revealStart = performance.now();
     revealShown.clear();
   }
+  if (step !== revealStep) {
+    revealStep = step;
+    revealSettled = false;
+  }
   const ids = revealedIds(st, performance.now() - revealStart);
+  /* Outside ROLE_REVEAL every card is up at once; inside it, once the last one is. */
+  revealSettled = st.phase !== 'ROLE_REVEAL' || ids.length >= revealSchedule(st).length;
   const live = st.phase === 'ROLE_REVEAL';
   for (const id of ids) {
     if (revealShown.has(id)) continue;
@@ -585,6 +624,13 @@ function applyState(state) {
   const me = state.me?.playerId ?? client?.me?.playerId ?? null;
   const players = Array.isArray(state.players) ? state.players : [];
 
+  /* A player who dropped (or left) mid-sentence never sends speaking:false;
+   * without this the bed stays ducked and his arc stays lit for good. */
+  for (const id of [...speakingNow]) {
+    const p = players.find((q) => q.id === id);
+    if (!p || p.connected === false) setSpeaking(id, false);
+  }
+
   /* The cast. */
   const taken = new Set();
   for (const p of players) {
@@ -598,6 +644,7 @@ function applyState(state) {
       actions.forget(o.playerId);
       const h = faceHandles.get(o.playerId);
       if (h) { h.detach(); faceHandles.delete(o.playerId); }
+      remoteFraming.delete(o.playerId);
       seats.vacate(o.seat);
     }
   }
@@ -643,6 +690,7 @@ function applyState(state) {
 
   ui.render(state);
   lobby.render(state);
+  mediaPanel.refresh();   // a camera that ended by itself shows as off once the roster says so
   for (const p of players) refreshFace(p.id);
 
   /* When the server is waiting on a click from me, give back the cursor. */
@@ -721,10 +769,8 @@ const mediaPanel = createMediaPanel({
     media.setSensitivity(prefs.sensitivity);
     return got;
   },
-  onFraming: (framing) => {
-    mediaPrefs.framing = framing;
-    for (const h of faceHandles.values()) h.setFraming(framing);
-  },
+  /* My sliders frame MY face, on everybody else's screen. */
+  onFraming: (framing) => { media?.setFraming(framing); },
 });
 
 const lobby = createLobby({
@@ -732,6 +778,7 @@ const lobby = createLobby({
   seatCount: SEAT_COUNT,
   mediaPanel,
   initialCode: params.get('code') ?? '',
+  connected: () => (client ? client.connected : null),
   intents: {
     async create({ name, character }) {
       if (!client) throw new Error('Not connected to the table server.');
@@ -757,6 +804,7 @@ const ui = createTableUi({
   faceFor: (characterId) => characterById(characterId).face,
   legend: legendModel(ACTIONS, (kind) => actions.keyFor(kind)),
   onTypingChange: (on) => { typing = on; input.refresh('typing'); },
+  serverNow: () => serverNow(),
   onClueDraft: (text) => { if (pendingSeat !== null && pendingSeat === seatedAt) world.clues.pending(pendingSeat, text); },
   onSelect: (id) => {
     if (id) seats.setMark(id, 'selected');
@@ -790,6 +838,7 @@ function resetLocal() {
   try { m?.close(); } catch { /* closing anyway */ }
   detachAllFaces();
   streams.clear();
+  remoteFraming.clear();
   speakingNow.clear();
   refreshDuck();
   for (const o of seats.occupied()) actions.forget(o.playerId);
@@ -806,6 +855,7 @@ function resetLocal() {
   lastShown = null;
   revealShown.clear();
   revealKey = '';
+  revealStep = '';
   current = null;
   syncMusic();
   standUp();
@@ -849,6 +899,9 @@ const pauseMenu = createPauseMenu({
     'Vote and Payback — click the man, or his name, then confirm.',
   ],
   showSaveData: () => false,
+  /* Tab is a character in a clue and the way between lobby fields: it only
+   * opens the menu when no text box or picker has the focus (or closes it). */
+  canHandleTab: () => paused || !isTextEntry(document.activeElement),
   actions: [
     { label: 'Leave the table', onSelect: () => { void leaveRoom(); } },
   ],

@@ -11,7 +11,8 @@
  *   audio   echoCancellation / noiseSuppression / autoGainControl all true,
  *           deviceId EXACT, falling back to the default device on
  *           NotFoundError / OverconstrainedError (a stale saved id)
- *   camera  640x480 ideal, 24 fps ideal
+ *   camera  320x240 ideal, 15 fps ideal, 250 kbps cap per sender (NOT
+ *           Campfire's 640x480@24: see buildCameraVideoConstraints)
  *   VAD     AnalyserNode fftSize 512, smoothing 0.3, 100 ms tick, mean byte
  *           frequency > threshold (default 15, 1..100), 300 ms hangover,
  *           `media:speaking` emitted on transitions only
@@ -50,6 +51,14 @@ export const TURN_REFRESH_SKEW_MS = 30000;
 /* Two hellos count as crossed only inside this window; an older unanswered
  * offer went to a page that was not listening yet and is simply dead. */
 export const HELLO_GLARE_WINDOW_MS = 4000;
+/* Full mesh: every camera is encoded and uploaded once PER PEER, up to seven
+ * copies at an eight-seat table, to be drawn on a face box 0.162 x 0.212 m.
+ * 640x480@24 uncapped was seven full VGA streams of upload for a postage stamp;
+ * 320x240@15 at 250 kbps each is 7 x 250 = 1.75 Mbps up at a full table. */
+export const VIDEO_MAX_BITRATE = 250000;
+/* Framing slider drags settle before they go out: one signal per pause, not
+ * one per input event (rtc:signal is 60/s per player across every peer). */
+export const FRAMING_DEBOUNCE_MS = 150;
 
 /* ------------------------------------------------------------------ */
 /* Pure parts (tests/deadgiveaway-table-media.test.mjs)                */
@@ -66,9 +75,9 @@ export function buildVoiceAudioConstraints(deviceId) {
 
 export function buildCameraVideoConstraints(deviceId) {
   return {
-    width: { ideal: 640 },
-    height: { ideal: 480 },
-    frameRate: { ideal: 24 },
+    width: { ideal: 320 },
+    height: { ideal: 240 },
+    frameRate: { ideal: 15 },
     ...(deviceId ? { deviceId: { exact: deviceId } } : {}),
   };
 }
@@ -318,6 +327,16 @@ export function shouldShowVideo({ rosterCam, receiving, trackLive }) {
   return !!(rosterCam && receiving && trackLive);
 }
 
+/** Cap a video sender at VIDEO_MAX_BITRATE. Never throws: some browsers refuse setParameters before negotiation. */
+export async function capVideoSender(sender) {
+  try {
+    const params = sender.getParameters();
+    if (!params.encodings?.length) params.encodings = [{}];
+    for (const e of params.encodings) e.maxBitrate = VIDEO_MAX_BITRATE;
+    await sender.setParameters(params);
+  } catch { /* the 320x240@15 ask still holds the rate down */ }
+}
+
 /* ------------------------------------------------------------------ */
 /* The engine                                                          */
 /* ------------------------------------------------------------------ */
@@ -331,7 +350,8 @@ function playersOf(state) {
 }
 
 /**
- * createTableMedia({ client, selfId, onStream, onSpeaking, getState? }) -> media
+ * createTableMedia({ client, selfId, onStream, onSpeaking, onFraming, getState? }) -> media
+ * onFraming(playerId, {zoom, x, y}) is that player's own framing, unvalidated.
  * See docs/DEAD-GIVEAWAY.md for the member list.
  */
 export function createTableMedia({
@@ -339,6 +359,7 @@ export function createTableMedia({
   selfId,
   onStream = () => {},
   onSpeaking = () => {},
+  onFraming = () => {},
   getState = () => client?.state ?? null,
   mediaDevices = globalThis.navigator?.mediaDevices ?? null,
   RTCPeerConnectionImpl = globalThis.RTCPeerConnection,
@@ -364,6 +385,7 @@ export function createTableMedia({
   let camId = '';
   let outId = '';
   let framing = null;
+  let framingTimer = null;
   let started = false;
   let closed = false;
   let threshold = VAD_DEFAULT_THRESHOLD;
@@ -405,6 +427,12 @@ export function createTableMedia({
 
   function send(to, data) {
     client.emit('rtc:signal', { to, data });
+  }
+
+  /* Framing is how MY face sits on MY head on everybody else's screen, so it
+   * goes to them; the opaque rtc:signal data carries it. */
+  function sendFraming(to) {
+    if (framing) send(to, { type: 'framing', zoom: framing.zoom, x: framing.x, y: framing.y });
   }
 
   function emitMediaState() {
@@ -594,6 +622,7 @@ export function createTableMedia({
     if (peer.videoTransceiver) {
       if (peer.videoTransceiver.sender.track !== ct) jobs.push(peer.videoTransceiver.sender.replaceTrack(ct));
       peer.videoTransceiver.direction = ct ? 'sendrecv' : 'recvonly';
+      if (ct) jobs.push(capVideoSender(peer.videoTransceiver.sender));
     }
     return Promise.all(jobs);
   }
@@ -657,6 +686,7 @@ export function createTableMedia({
       if (state === 'connected') {
         peer.restarts = 0;
         if (peer.disconnectTimer) { clearTimeout(peer.disconnectTimer); peer.disconnectTimer = null; }
+        sendFraming(playerId);   // a late joiner gets it once his PC to us is up
         report(peer);
       } else if (state === 'failed') {
         maybeRestartIce(peer);
@@ -750,6 +780,7 @@ export function createTableMedia({
     peer.videoTransceiver = ct
       ? peer.pc.addTransceiver(ct, { direction: 'sendrecv' })
       : peer.pc.addTransceiver('video', { direction: 'recvonly' });
+    if (ct) await capVideoSender(peer.videoTransceiver.sender);
     await negotiateNow(peer);
   }
 
@@ -870,6 +901,10 @@ export function createTableMedia({
     if (data.type === 'offer') enqueue(from, () => (closed ? undefined : onOffer(from, data)));
     else if (data.type === 'answer') enqueue(from, () => (closed ? undefined : onAnswer(from, data)));
     else if (data.type === 'ice') enqueue(from, () => (closed ? undefined : onIce(from, data)));
+    else if (data.type === 'framing') {
+      /* Raw from the wire: the scene clamps it (face-video.js clampFraming). */
+      try { onFraming(from, { zoom: data.zoom, x: data.x, y: data.y }); } catch (err) { console.error('[DeadGiveaway] onFraming threw:', err); }
+    }
   }
 
   function onRemoteSpeaking({ playerId, speaking } = {}) {
@@ -887,8 +922,12 @@ export function createTableMedia({
     }
   }
 
+  /* Not gated on start(): a player who never turns his mic or camera on
+   * still has to be offered to, or he hears nobody and sees no faces. With
+   * no tracks offerTo offers recvonly audio + video; start() hellos again
+   * with real ones. */
   async function rehello() {
-    if (closed || !started) return;
+    if (closed) return;
     for (const id of [...peers.keys()]) closePeer(id);
     roundTargets.clear();
     const remotes = playersOf(getState()).filter((p) => p.id !== me && p.connected !== false).map((p) => p.id);
@@ -909,7 +948,7 @@ export function createTableMedia({
 
   function onReconnect() {
     if (client.me?.playerId) me = client.me.playerId;
-    if (started) void rehello();
+    void rehello();
   }
 
   const handlers = {
@@ -1003,6 +1042,7 @@ export function createTableMedia({
         const directionChanged = tr.direction !== direction;
         try { await tr.sender.replaceTrack(track); } catch { /* the PC is closing */ }
         tr.direction = direction;
+        if (kind === 'video' && track) await capVideoSender(tr.sender);
         if (directionChanged) await negotiateNow(peer);
       });
     }
@@ -1047,17 +1087,19 @@ export function createTableMedia({
     },
 
     async setMic(on) {
-      micOn = !!on;
-      if (micOn && !micStream && started) {
-        try {
-          micStream = await acquireMic();
-          startVad(micStream);
-          applyTracksAndRenegotiate('audio');
-        } catch (err) {
+      if (on && !micStream && started) {
+        /* Like setCam: a mic that will not open throws, so the panel never
+         * reads "Mic on" while the table hears nothing. */
+        try { micStream = await acquireMic(); } catch (err) {
           console.warn('[DeadGiveaway] microphone unavailable:', err);
           micOn = false;
+          emitMediaState();
+          throw err;
         }
+        startVad(micStream);
+        applyTracksAndRenegotiate('audio');
       }
+      micOn = !!on;
       micStream?.getAudioTracks().forEach((t) => { t.enabled = micOn; });
       emitMediaState();
     },
@@ -1144,8 +1186,19 @@ export function createTableMedia({
     /** Local mic level, the same 0..255 mean the VAD compares (for a test meter). */
     level() { return vadLevel; },
 
-    /** The face-framing object the lobby passed to start(); the scene owns it. */
+    /** The face-framing object the lobby passed to start() or setFraming(); the scene owns it. */
     framing() { return framing; },
+
+    /** My own framing changed: tell every connected peer, once the sliders settle. */
+    setFraming(f) {
+      framing = f ? { zoom: f.zoom, x: f.x, y: f.y } : null;
+      if (framingTimer) clearTimeout(framingTimer);
+      framingTimer = setTimeout(() => {
+        framingTimer = null;
+        if (closed) return;
+        for (const peer of peers.values()) if (peer.state === 'connected') sendFraming(peer.id);
+      }, FRAMING_DEBOUNCE_MS);
+    },
 
     peers() {
       return [...peers.values()].map((p) => ({ playerId: p.id, state: p.state, quality: p.quality }));
@@ -1180,6 +1233,7 @@ export function createTableMedia({
       blockedPlays.clear();
       if (mixCtx) { mixCtx.close().catch(() => {}); mixCtx = null; mixOut = null; }
       if (statsTimer) { clearInterval(statsTimer); statsTimer = null; }
+      if (framingTimer) { clearTimeout(framingTimer); framingTimer = null; }
       for (const [event, fn] of Object.entries(handlers)) client.off(event, fn);
       if (typeof globalThis.removeEventListener === 'function') {
         for (const e of gestureEvents) globalThis.removeEventListener(e, onGesture, { capture: true });
@@ -1243,6 +1297,10 @@ export function createTableMedia({
       }
     }
   }
+
+  /* Join the mesh listen-only the moment the engine exists (see rehello). */
+  statsTimer = setInterval(pollStats, STATS_INTERVAL_MS);
+  void rehello();
 
   return media;
 }

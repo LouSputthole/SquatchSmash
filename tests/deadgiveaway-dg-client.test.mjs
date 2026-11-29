@@ -114,7 +114,9 @@ test('create stores {code, playerId, token} in sessionStorage; resume after a re
     }
     return { ok: true };
   };
-  const first = connectDeadGiveaway({ io: fakeIo(server), local, session, location: LOC });
+  const firstIo = fakeIo(server);
+  const first = connectDeadGiveaway({ io: firstIo, local, session, location: LOC });
+  firstIo.made[0].up();
   const seen = [];
   first.on('state', (s) => seen.push(s.code));
   const state = await first.create({ name: 'Lou', character: 'lou' });
@@ -128,8 +130,14 @@ test('create stores {code, playerId, token} in sessionStorage; resume after a re
   assert.ok(JSON.parse(session.getItem(SESSION_KEY)).token === 'tok1');
 
   /* "Reload": a fresh client over the same storages. */
-  const second = connectDeadGiveaway({ io: fakeIo(server), local, session, location: LOC });
-  const resumed = await second.resume();
+  const secondIo = fakeIo(server);
+  const second = connectDeadGiveaway({ io: secondIo, local, session, location: LOC });
+  /* At page load resume waits for the first connect rather than failing offline. */
+  const resuming = second.resume();
+  await flush();
+  assert.equal(secondIo.made[0].sent.length, 0, 'nothing is emitted before the socket is up');
+  secondIo.made[0].up();
+  const resumed = await resuming;
   assert.equal(resumed.code, 'BING7');
   assert.equal(second.me.playerId, 'p_lou');
   assert.equal(second.clientId, first.clientId);
@@ -141,19 +149,20 @@ test('resume with nothing saved is null; a room that is gone clears the session 
   assert.equal(await empty.resume(), null);
 
   session.setItem(SESSION_KEY, JSON.stringify({ code: 'GONE2', playerId: 'p_x', token: 't', name: 'X', character: 'lou' }));
-  const gone = connectDeadGiveaway({
-    io: fakeIo(() => ({ ok: false, error: 'room_not_found', message: 'no such room' })),
-    local: memoryStorage(), session, location: LOC,
-  });
+  const goneIo = fakeIo(() => ({ ok: false, error: 'room_not_found', message: 'no such room' }));
+  const gone = connectDeadGiveaway({ io: goneIo, local: memoryStorage(), session, location: LOC });
+  goneIo.made[0].up();
   assert.equal(await gone.resume(), null);
   assert.equal(session.getItem(SESSION_KEY), null, 'the dead session is forgotten');
 });
 
 test('request() rejects with Error(code) on {ok:false}, and with "timeout" when nothing answers', async () => {
-  const client = connectDeadGiveaway({
-    io: fakeIo((event) => (event === 'game:start' ? { ok: false, error: 'not_host', message: 'Only the host can start.' } : undefined)),
-    local: memoryStorage(), session: memoryStorage(), location: LOC, timeoutMs: 20,
-  });
+  const io = fakeIo((event) => (event === 'game:start' ? { ok: false, error: 'not_host', message: 'Only the host can start.' } : undefined));
+  const client = connectDeadGiveaway({ io, local: memoryStorage(), session: memoryStorage(), location: LOC, timeoutMs: 20 });
+  /* Not connected: refused at once, nothing handed to socket.io to buffer. */
+  await assert.rejects(client.request('room:create', {}), (err) => err.code === 'offline');
+  assert.equal(io.made[0].sent.length, 0, 'a refused request never reaches the socket');
+  io.made[0].up();
   await assert.rejects(client.request('game:start', {}), (err) => {
     assert.equal(err.message, 'not_host');
     assert.equal(err.code, 'not_host');
@@ -171,6 +180,7 @@ test('join upper-cases the code and keeps this tab\'s token only for the same ro
     return { ok: true };
   });
   const client = connectDeadGiveaway({ io, local: memoryStorage(), session, location: LOC });
+  io.made[0].up();
   await client.join({ code: ' bing7 ', name: 'A', character: 'lou' });
   await client.join({ code: 'OTHR2', name: 'A', character: 'lou' });
   assert.equal(joins[0].code, 'BING7');
@@ -323,9 +333,11 @@ test('a token rejoin always carries name and character too', async () => {
   const joins = [];
   const io = fakeIo((event, payload) => { if (event === 'room:join') joins.push(payload); return { ok: true, playerId: 'p_a', token: 't', state: stateFor('BING7', 'p_a') }; });
   const client = connectDeadGiveaway({ io, local: memoryStorage(), session, location: LOC });
-  await client.resume();
   const [socket] = io.made;
-  socket.up(); socket.down(); socket.up();
+  const resuming = client.resume();
+  socket.up();
+  await resuming;
+  socket.down(); socket.up();
   await flush(); await flush();
   assert.equal(joins.length, 2);
   for (const j of joins) {
@@ -334,4 +346,15 @@ test('a token rejoin always carries name and character too', async () => {
     assert.equal(j.character, 'booski');
     assert.equal(j.clientId, client.clientId);
   }
+});
+
+test('every snapshot carries the server clock: clockOffset is server now minus ours, 0 without it', async () => {
+  const io = fakeIo();
+  const client = connectDeadGiveaway({ io, local: memoryStorage(), session: memoryStorage(), location: LOC });
+  const [socket] = io.made;
+  assert.equal(client.clockOffset, 0);
+  socket.fire('state', { ...stateFor('BING7', 'p'), now: Date.now() + 5000 });
+  assert.ok(Math.abs(client.clockOffset - 5000) < 50, `${client.clockOffset}`);
+  socket.fire('state', stateFor('BING7', 'p'));
+  assert.equal(client.clockOffset, 0, 'an old server without `now` falls back to the browser clock');
 });

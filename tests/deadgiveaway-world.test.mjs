@@ -318,3 +318,14 @@ test('a second build is independent of the first', () => {
   assert.equal(other.scene.getObjectByName('dg.seat.0.chips').children.filter((c) => c.visible).length, 4);
   assert.equal(visibleChipCount(0), 1);
 });
+
+/* Not the room, but this file already has the DOM shim actions.js needs. */
+test('your gestures keep to the server\'s two a second: a third inside 1000 ms is refused', async () => {
+  const { gesturePaceAllows } = await import('../src/deadgiveaway/actions.js');
+  assert.equal(gesturePaceAllows([], 0), true);
+  assert.equal(gesturePaceAllows([0], 10), true);
+  assert.equal(gesturePaceAllows([0, 10], 999), false, 'the third inside the second');
+  assert.equal(gesturePaceAllows([0, 10], 1000), true);
+  assert.equal(gesturePaceAllows([500, 1400], 1600), true, 'only the last two count');
+  assert.equal(gesturePaceAllows([500, 1400], 1499), false);
+});

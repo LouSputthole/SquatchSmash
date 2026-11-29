@@ -50,8 +50,11 @@ export function normaliseName(raw) {
  *   intents: { create({name, character}), join({code, name, character}),
  *              seat(n), character(id), start(), leave() } -- each may return a Promise
  *   mediaPanel: createMediaPanel() result (mounted inside the card)
+ *   connected(): true/false while the socket is up/down, null with no client at all.
+ *     Open and Join wait for true: a request sent offline would only be
+ *     buffered and land after the player was told it had failed.
  */
-export function createLobby({ root, seatCount = 8, intents = {}, mediaPanel = null, initialCode = '' }) {
+export function createLobby({ root, seatCount = 8, intents = {}, mediaPanel = null, initialCode = '', connected = () => true }) {
   let state = null;
   let busy = false;
   let collapsed = false;
@@ -70,6 +73,7 @@ export function createLobby({ root, seatCount = 8, intents = {}, mediaPanel = nu
   const createBtn = el('button', { type: 'button', class: 'dg-btn primary', 'data-dg': 'create', text: 'Open a table' });
   const joinBtn = el('button', { type: 'button', class: 'dg-btn', 'data-dg': 'join', text: 'Join' });
   const message = el('div', { class: 'dg-lobby-message', role: 'status', 'data-dg': 'lobby-message' });
+  const linkStatus = el('div', { class: 'dg-small', 'data-dg': 'link-status' });
   const grid = el('div', { class: 'dg-character-grid', role: 'listbox', 'aria-label': 'Who you sit down as' });
   const gridButtons = new Map();
   for (const c of ROSTER) {
@@ -91,6 +95,7 @@ export function createLobby({ root, seatCount = 8, intents = {}, mediaPanel = nu
       codeInput,
       joinBtn,
     ]),
+    linkStatus,
   ]);
 
   /* ---- in a room ---- */
@@ -210,8 +215,10 @@ export function createLobby({ root, seatCount = 8, intents = {}, mediaPanel = nu
     entry.classList.toggle('hidden', inRoom);
     room.classList.toggle('hidden', !inRoom);
     title.classList.toggle('compact', inRoom);
-    createBtn.disabled = busy;
-    joinBtn.disabled = busy;
+    const online = connected();
+    createBtn.disabled = busy || online !== true;
+    joinBtn.disabled = busy || online !== true;
+    linkStatus.textContent = online === false ? 'Finding the table…' : '';
 
     for (const [id, btn] of gridButtons) {
       btn.classList.toggle('chosen', id === chosen);

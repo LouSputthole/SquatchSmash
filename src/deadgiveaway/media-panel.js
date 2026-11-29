@@ -138,6 +138,12 @@ export function createMediaPanel({ getMedia = () => null, onStart = async () => 
     }
   }
 
+  /* Browsers name no device before permission, so until the engine has
+   * started each picker shows its default rather than an empty box. */
+  fillSelect(micSel, [], prefs.micId, 'Default microphone');
+  fillSelect(camSel, [], prefs.camId, 'Default camera');
+  fillSelect(outSel, [], prefs.outId, 'Default speakers');
+
   async function refreshDevices() {
     const media = getMedia();
     if (!media?.listDevices) return;
@@ -217,7 +223,9 @@ export function createMediaPanel({ getMedia = () => null, onStart = async () => 
       writeMediaPrefs(prefs);
       onToggle({ mic: prefs.mic, cam: prefs.cam });
     } catch (error) {
-      status.textContent = `That did not work: ${error?.message ?? error}`;
+      /* In `note`, not straight into the status line: renderToggles below
+       * rewrites that line, and the failure used to vanish with it. */
+      note = `could not turn the ${kind === 'mic' ? 'microphone' : 'camera'} ${next ? 'on' : 'off'}: ${error?.message ?? error}`;
     } finally {
       busy = false;
       renderToggles();
@@ -261,8 +269,17 @@ export function createMediaPanel({ getMedia = () => null, onStart = async () => 
     start,
     get started() { return started; },
     setSpeaking(on) { level.classList.toggle('on', Boolean(on)); },
-    /** The engine came or went (joined/left a room). */
-    refresh() { renderToggles(); refreshPreview(); },
+    /** The engine came or went (joined/left a room), or the roster changed. */
+    refresh() {
+      /* A camera that ended by itself (unplugged, permission revoked): the
+       * engine turned it off; stop saying "camera on". */
+      if (started && !busy && prefs.cam && !getMedia()?.localPreview?.()) {
+        prefs.cam = false;
+        note = 'the camera stopped';
+      }
+      renderToggles();
+      refreshPreview();
+    },
     reset() {
       started = false;
       preview.srcObject = null;

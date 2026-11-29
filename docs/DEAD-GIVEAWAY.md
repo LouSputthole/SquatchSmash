@@ -162,7 +162,7 @@ client.rememberServer(url)              // writes localStorage dg.server ('' for
 export function createTableMedia({ client, selfId, onStream, onSpeaking, THREE? }) → media
 // onStream(playerId, { audio: MediaStream|null, video: MediaStream|null })  called whenever a remote's tracks change
 // onSpeaking(playerId, bool)  remote speaking flags (from media:speaking), also fires for self from local VAD
-media.start({ micId, camId, outId, framing })  → Promise    // getUserMedia; emits rtc:hello when ready
+media.start({ micId, camId, outId, framing })  → Promise    // getUserMedia; re-hellos with real tracks (the engine already helloed listen-only when it was created)
 media.setMic(on) / media.setCam(on) → Promise               // cam toggles renegotiate
 media.setDevices({ micId?, camId?, outId? }) → Promise      // live replaceTrack for mic; cam applies on next toggle or immediately if on
 media.listDevices() → Promise<{ mics, cams, outs }>
@@ -186,7 +186,9 @@ Added by the implementation (all additive):
 createTableMedia({ client, selfId, onStream, onSpeaking, getState? /* () => roster snapshot, default client.state */ })
 media.start({ micId, camId, outId, framing, mic = true, cam = false })   // mic: initial enabled; cam: open the camera now
 media.level() → 0..255                  // the local mean level the VAD compares (lobby "test level" meter)
-media.framing() → whatever start() was given (the engine does not use it)
+media.framing() → your own face framing
+media.setFraming({ zoom, x, y })         // how YOUR face sits on your head for everyone: sent to each peer (rtc:signal type 'framing'), and again whenever a peer connects
+// option onFraming(playerId, framing)   // a remote's framing arrived; clamp with face-video.js clampFraming and apply to that head only
 media.peerStats(playerId) → Promise<{ audioPackets, videoPackets, videoFrames, rttMs, jitter, lossRate, quality, … }|null>
 media.refresh()                         // re-run the roster cam:true rule now (it also runs on every 'state')
 media.debug()                           // internals for verifiers only
@@ -194,8 +196,9 @@ media.debug()                           // internals for verifiers only
 - The engine plays remote audio itself. `onStream`'s `audio` is for information (a level
   meter); do **not** attach it to another element or the voice doubles. Video is reported
   only while that player's roster entry says `cam:true` AND the track is actually flowing.
-- Engine created → it answers offers at once (receive-only until `start()`); `start()` is
-  what sends `rtc:hello`. Create it after `join`/`resume` so `client.me` exists.
+- The engine hellos as soon as it is created, with recvonly audio and video lines, so a player
+  who never turns his mic on still hears and sees the table (before this fix he got no
+  connection at all). `start()` re-hellos with real tracks. Create it after `join`/`resume` so `client.me` exists.
 - It listens for `room:closed` and closes itself. Build a new engine after a new join.
 - Signaling extras inside the opaque `data`: every signal carries `pid` (the PC instance id,
   minted by its initiator) so answers/candidates for a torn-down PC are dropped. The
