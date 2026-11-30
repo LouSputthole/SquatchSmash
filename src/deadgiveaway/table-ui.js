@@ -304,7 +304,8 @@ export function turnText(state) {
     case 'LOBBY': {
       const connected = playersOf(state).filter((p) => p.connected !== false).length;
       const min = state?.settings?.minPlayers ?? 3;
-      return connected >= min ? 'Waiting on the host to deal.' : `Waiting for players: ${connected} of ${min} at the table.`;
+      if (connected < min) return `Waiting for players: ${connected} of ${min} at the table.`;
+      return isHost(state) ? 'Everybody is here. Deal when you are ready.' : 'Waiting on the host to deal.';
     }
     case 'DEAL':
       return 'Cards are going round. Somebody here is the Rat.';
@@ -442,7 +443,7 @@ export function hostControls(state) {
   return out;
 }
 
-/** Seconds left on a server-timed phase, or null. */
+/** Seconds left on a server-timed phase, or null. `now` is the SERVER's clock (Date.now() + client.clockOffset). */
 export function secondsLeft(state, now = Date.now()) {
   const end = state?.phaseEndsAt;
   if (!Number.isFinite(end)) return null;
@@ -482,8 +483,9 @@ function el(tag, attrs = {}, children = []) {
  *   onTypingChange(bool)  chat/clue input focused, so look/keys stand down
  *   onClueDraft(text)     the clue being written changed, so the card on the
  *                         felt can show it as it is written
+ *   serverNow()    the server's clock in epoch ms, which phaseEndsAt is on
  */
-export function createTableUi({ root, faceFor = () => null, legend = [], intents = {}, onSelect = () => {}, onTypingChange = () => {}, onClueDraft = () => {} }) {
+export function createTableUi({ root, faceFor = () => null, legend = [], intents = {}, onSelect = () => {}, onTypingChange = () => {}, onClueDraft = () => {}, serverNow = () => Date.now() }) {
   const ui = {
     state: null,
     /* Owner: "The cards being on the screen by default would be nice." */
@@ -896,7 +898,7 @@ export function createTableUi({ root, faceFor = () => null, legend = [], intents
   }
 
   function renderTimer(state) {
-    const s = secondsLeft(state);
+    const s = secondsLeft(state, serverNow());
     hudTimer.textContent = s === null ? '' : `${s}s`;
     hudTimer.classList.toggle('hidden', s === null);
     const urgent = s !== null && s <= 10 && state.phase === 'CLUES';
@@ -926,6 +928,7 @@ export function createTableUi({ root, faceFor = () => null, legend = [], intents
     if (phaseKey !== lastPhaseKey) {
       lastPhaseKey = phaseKey;
       ui.selected = null;
+      ui.abortArmed = null;   // an armed abort never carries into the next round or match
       onSelect(null);
     }
     /* A new writer (or no writer) puts the box away and drops the draft. */
@@ -940,6 +943,7 @@ export function createTableUi({ root, faceFor = () => null, legend = [], intents
     const inRoom = Boolean(state.code);
     root.classList.toggle('in-room', inRoom);
     root.classList.toggle('in-lobby', state.phase === 'LOBBY');
+    root.classList.toggle('in-reveal', state.phase === 'ROLE_REVEAL');
     renderHud(state);
     renderBoard(state);
     renderClues(state);
@@ -988,6 +992,7 @@ export function createTableUi({ root, faceFor = () => null, legend = [], intents
       ui.selected = null;
       ui.prev = null;
       ui.revealed = null;
+      ui.abortArmed = null;
       ui.clueOpen = false;
       ui.draft = '';
       ui.clueKey = '';

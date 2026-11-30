@@ -66,6 +66,7 @@ export function discoverChromium() {
     for (const build of builds) {
       for (const candidate of [
         path.join(root, build, 'chrome-linux', 'chrome'),
+        path.join(root, build, 'chrome-linux64', 'chrome'), // newer Playwright builds unpack here
         path.join(root, build, 'chrome-linux', 'headless_shell'),
         path.join(root, build, 'chrome-win', 'chrome.exe'),
         path.join(root, build, 'chrome-win64', 'chrome.exe'),

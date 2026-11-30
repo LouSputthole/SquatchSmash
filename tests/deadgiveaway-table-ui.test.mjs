@@ -10,7 +10,7 @@ import test from 'node:test';
 import {
   phaseLabel, hudModel, whoMayAct, myAction, voteCandidates, paybackCandidates, boardModel,
   revealList, clueList, legendModel, turnText, resolveText, hostControls, roleCard, SAID_NOTHING, PHASES,
-  revealSchedule, revealedIds, bannerFor, REVEAL_LEAD_MS, REVEAL_STEP_MS,
+  revealSchedule, revealedIds, bannerFor, REVEAL_LEAD_MS, REVEAL_STEP_MS, secondsLeft,
 } from '../src/deadgiveaway/table-ui.js';
 /* actions.js's ACTIONS, restated: that module builds camera-mounted props at
  * import and needs the DOM shim, and this file is pure. The order is the
@@ -61,6 +61,8 @@ test('phase -> HUD text', () => {
   assert.equal(hudModel(clues).isHost, true);
   assert.equal(hudModel(snapshot('LOBBY')).round, null);
   assert.match(turnText(snapshot('VOTE')), /0 of 4 have voted/);
+  assert.match(turnText(snapshot('LOBBY')), /Deal when you are ready/, 'the host is not told to wait on himself');
+  assert.match(turnText(snapshot('LOBBY', { me: 'c' })), /Waiting on the host/);
 });
 
 test('your role card: the Rat in red words, the Family otherwise, a mid-match joiner sits out', () => {
@@ -223,4 +225,16 @@ test('the legend lists the eight gestures on the number row, then the table keys
   assert.deepEqual(rows.slice(0, 8).map((r) => r.kind), ACTIONS);
   assert.deepEqual(rows.slice(8).map((r) => r.key), ['B', 'C', 'RMB', 'Enter', 'Tab']);
   for (const r of rows) assert.ok(r.label);
+});
+
+test('the countdown runs on the server clock it is given, not the browser\'s', () => {
+  const server = 1_700_000_000_000;
+  const st = snapshot('CLUES', { phaseEndsAt: server + 30_000 });
+  assert.equal(secondsLeft(st, server), 30);
+  assert.equal(secondsLeft(st, server + 29_001), 1, 'ceil: the last second still shows 1');
+  assert.equal(secondsLeft(st, server + 31_000), 0, 'never negative');
+  /* A browser 4 s fast: Date.now() + clockOffset (-4000) is what main passes. */
+  const browser = server + 4000;
+  assert.equal(secondsLeft(st, browser + (server - browser)), 30);
+  assert.equal(secondsLeft(snapshot('DISCUSS'), server), null, 'untimed phase');
 });

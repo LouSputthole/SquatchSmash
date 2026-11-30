@@ -224,12 +224,19 @@ export function connectDeadGiveaway({
   function acceptState(state) {
     if (!state || typeof state !== 'object') return;
     client.state = state;
+    /* The server's clock minus ours: phaseEndsAt is the server's epoch, and a
+     * browser clock a few seconds off would count the turn down wrong. */
+    client.clockOffset = Number.isFinite(state.now) ? state.now - Date.now() : 0;
     dispatch('state', state);
   }
 
   function request(event, payload = {}, { timeout = timeoutMs } = {}) {
     return new Promise((resolve, reject) => {
       if (closed) { reject(ackError({ error: 'closed' })); return; }
+      /* socket.io would buffer the emit and send it whenever the socket came
+       * back -- after our own timeout had already told the player it failed,
+       * which is how a timed-out create still landed and left a ghost seat. */
+      if (!socket.connected) { reject(ackError({ error: 'offline', message: `${event}: not connected` })); return; }
       let settled = false;
       const timer = setTimer(() => {
         if (settled) return;
@@ -320,6 +327,7 @@ export function connectDeadGiveaway({
     clientId,
     socket,
     state: null,
+    clockOffset: 0,                     // server epoch ms minus Date.now(), from the last snapshot
     me: null,
     replaced: false,
 
@@ -371,6 +379,14 @@ export function connectDeadGiveaway({
     async resume() {
       const saved = readSession(session);
       if (!saved) return null;
+      /* At page load the socket is still connecting: wait for it, once. A
+       * later reconnect rejoins by itself (rejoin above). */
+      if (!everConnected) {
+        await new Promise((resolve) => {
+          const on = () => { client.off('connect', on); resolve(); };
+          client.on('connect', on);
+        });
+      }
       try {
         const ack = await joinWith(saved);
         rememberSession({ ...ack, code: ack.state?.code || saved.code }, saved.name, saved.character);

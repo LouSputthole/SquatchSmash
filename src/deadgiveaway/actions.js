@@ -16,10 +16,21 @@
  *     the sound plays from his chair.
  *
  * Pacing is the server's 2/s plus one rule here: a kind still playing for a
- * player is not started again for him.
+ * player is not started again for him. Your own gestures are held to the
+ * server's rate before they play (gesturePaceAllows): it relays at most two a
+ * second, so a third key press would animate here and nowhere else.
  */
 import { makeHeldDrinks, poseHeldDrink, makeHeldCigarette } from '../world/props.js';
 import { emitCigaretteExhale } from '../world/smoke.js';
+
+/* The server's `act` bucket (dead-giveaway-server LIMITS.act = [2, 2]). */
+export const GESTURE_BURST = 2;
+export const GESTURE_WINDOW_MS = 1000;
+
+/** Pure: may a gesture go at `now`, given the times of the ones already sent (oldest first)? */
+export function gesturePaceAllows(sentAt, now) {
+  return sentAt.length < GESTURE_BURST || now - sentAt[sentAt.length - GESTURE_BURST] >= GESTURE_WINDOW_MS;
+}
 
 export const ACTIONS = Object.freeze(['drink', 'smoke', 'spit', 'point', 'lean', 'shake', 'raise', 'nod', 'finger']);
 
@@ -96,6 +107,7 @@ export function createActions({ scene, camera, audio = null, world, seats, smoke
   const remotes = new Map();   // playerId -> Map(kind -> { t, dur, ... })
   const local = new Map();     // kind -> { t, dur, ... }
   const spits = [];            // flying globs, then splats stuck to a face
+  const sentAt = [];           // wall-clock ms of the last GESTURE_BURST gestures sent
   let time = 0;
 
   const UP = new THREE.Vector3(0, 1, 0);
@@ -566,6 +578,10 @@ export function createActions({ scene, camera, audio = null, world, seats, smoke
 
   function perform(kind) {
     if (!ACTIONS.includes(kind) || local.has(kind)) return false;
+    const now = performance.now();
+    if (!gesturePaceAllows(sentAt, now)) return false;
+    sentAt.push(now);
+    if (sentAt.length > GESTURE_BURST) sentAt.shift();
     const state = { t: 0, dur: ACTION_DURATION[kind], fired: new Set() };
     if (kind === 'drink' || kind === 'raise') {
       state.source = fillTumbler();

@@ -248,11 +248,11 @@ test('a replacement with no audio track is refused; no previous track starts mut
 
 /* ---------- constraints and the stale-device fallback ---------- */
 
-test('Campfire\'s constraints: processing on, exact device, camera 640x480 at 24', () => {
+test('Campfire\'s audio constraints; the camera asks for 320x240 at 15 (full mesh upload), exact device', () => {
   assert.deepEqual(buildVoiceAudioConstraints(''), { echoCancellation: true, noiseSuppression: true, autoGainControl: true });
   assert.deepEqual(buildVoiceAudioConstraints('mic-1').deviceId, { exact: 'mic-1' });
   assert.deepEqual(buildCameraVideoConstraints('cam-1'), {
-    width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 24 }, deviceId: { exact: 'cam-1' },
+    width: { ideal: 320 }, height: { ideal: 240 }, frameRate: { ideal: 15 }, deviceId: { exact: 'cam-1' },
   });
 });
 

@@ -50,8 +50,11 @@ export function normaliseName(raw) {
  *   intents: { create({name, character}), join({code, name, character}),
  *              seat(n), character(id), start(), leave() } -- each may return a Promise
  *   mediaPanel: createMediaPanel() result (mounted inside the card)
+ *   connected(): true/false while the socket is up/down, null with no client at all.
+ *     Open and Join wait for true: a request sent offline would only be
+ *     buffered and land after the player was told it had failed.
  */
-export function createLobby({ root, seatCount = 8, intents = {}, mediaPanel = null, initialCode = '' }) {
+export function createLobby({ root, seatCount = 8, intents = {}, mediaPanel = null, initialCode = '', connected = () => true }) {
   let state = null;
   let busy = false;
   let collapsed = false;
@@ -70,6 +73,7 @@ export function createLobby({ root, seatCount = 8, intents = {}, mediaPanel = nu
   const createBtn = el('button', { type: 'button', class: 'dg-btn primary', 'data-dg': 'create', text: 'Open a table' });
   const joinBtn = el('button', { type: 'button', class: 'dg-btn', 'data-dg': 'join', text: 'Join' });
   const message = el('div', { class: 'dg-lobby-message', role: 'status', 'data-dg': 'lobby-message' });
+  const linkStatus = el('div', { class: 'dg-small', 'data-dg': 'link-status' });
   const grid = el('div', { class: 'dg-character-grid', role: 'listbox', 'aria-label': 'Who you sit down as' });
   const gridButtons = new Map();
   for (const c of ROSTER) {
@@ -91,6 +95,7 @@ export function createLobby({ root, seatCount = 8, intents = {}, mediaPanel = nu
       codeInput,
       joinBtn,
     ]),
+    linkStatus,
   ]);
 
   /* ---- in a room ---- */
@@ -210,8 +215,10 @@ export function createLobby({ root, seatCount = 8, intents = {}, mediaPanel = nu
     entry.classList.toggle('hidden', inRoom);
     room.classList.toggle('hidden', !inRoom);
     title.classList.toggle('compact', inRoom);
-    createBtn.disabled = busy;
-    joinBtn.disabled = busy;
+    const online = connected();
+    createBtn.disabled = busy || online !== true;
+    joinBtn.disabled = busy || online !== true;
+    linkStatus.textContent = online === false ? 'Finding the table…' : '';
 
     for (const [id, btn] of gridButtons) {
       btn.classList.toggle('chosen', id === chosen);
@@ -241,14 +248,14 @@ export function createLobby({ root, seatCount = 8, intents = {}, mediaPanel = nu
       el('b', { text: p.name }),
       el('span', { text: ` ${characterById(p.character).name}${p.isHost ? ' · host' : ''}${p.connected === false ? ' · stepped out' : ''}` }),
     ])));
-    const connected = (state.players ?? []).filter((p) => p.connected !== false).length;
+    const here = (state.players ?? []).filter((p) => p.connected !== false).length; // not `connected`: that is the socket option above
     const min = state.settings?.minPlayers ?? 3;
     const host = Boolean(me && (state.hostId === me || mine?.isHost));
     startBtn.classList.toggle('hidden', !host);
-    startBtn.disabled = busy || connected < min;
+    startBtn.disabled = busy || here < min;
     startHint.textContent = host
-      ? (connected < min ? `Deal opens at ${min} players. ${connected} here.` : `${connected} at the table. Deal when you are ready.`)
-      : `Waiting on the host to deal. ${connected} at the table.`;
+      ? (here < min ? `Deal opens at ${min} players. ${here} here.` : `${here} at the table. Deal when you are ready.`)
+      : `Waiting on the host to deal. ${here} at the table.`;
   }
 
   render(null);
